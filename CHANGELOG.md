@@ -26,6 +26,8 @@ All notable changes to Provider Pulse are documented here. The project follows
 
 ### Fixed
 
+- Restore Claude usage polling for updated weekly headings and timezone-aware
+  reset times in the CLI usage panel.
 - Codex usage polling now refreshes an expired OAuth access token before
   requesting quota data instead of surfacing a generic app-server RPC failure.
 - Reset-aware heartbeats now retain a duration-based next-reset estimate when

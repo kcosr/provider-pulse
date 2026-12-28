@@ -13,6 +13,22 @@ import {
 const fixtureUrl = (name: string): URL => new URL(`./fixtures/${name}`, import.meta.url);
 
 describe("Claude usage parser", () => {
+  it("reads the current Claude quota headings and zoned reset times", () => {
+    const windows = parseClaudeUsage(`Usage tab
+Current week (all models) · Up to 2x
+0% used
+Resets Jan 4, 2027, 3am (America/Chicago) · day 1 of 7
+Current week (Fable)
+24% used
+Resets Jan 4, 2027, 3am (America/Chicago)
+Usage credits
+`, new Date("2026-12-28T17:00:00Z"));
+    expect(windows.map(({ id, remainingPercent, resetsAt }) => ({ id, remainingPercent, resetsAt }))).toEqual([
+      { id: "weekly", remainingPercent: 100, resetsAt: "2027-01-04T09:00:00.000Z" },
+      { id: "fable-weekly", remainingPercent: 76, resetsAt: "2027-01-04T09:00:00.000Z" },
+    ]);
+  });
+
   it("preserves session, weekly, and model-scoped windows", async () => {
     const output = await readFile(fixtureUrl("claude-usage-v1.txt"), "utf8");
     const windows = parseClaudeUsage(output, new Date("2026-08-11T12:00:00Z"));
