@@ -273,13 +273,14 @@ export function parseClaudeUsage(output: string, now = new Date()): readonly Par
 }
 
 function parseClaudeUsageHeading(line: string): { id: string; label: string } | undefined {
-  if (/^current session$/i.test(line)) {
+  const heading = withoutUsageAnnotation(line);
+  if (/^current session$/i.test(heading)) {
     return { id: "session", label: "Current session" };
   }
-  if (/^current week\s*\(all models\)$/i.test(line)) {
+  if (/^current week\s*\(all models\)$/i.test(heading)) {
     return { id: "weekly", label: "Current week (all models)" };
   }
-  const model = line.match(/^current week\s*\((.+?)\s+only\)$/i)?.[1]?.trim();
+  const model = heading.match(/^current week\s*\(([^()]+)\)$/i)?.[1]?.replace(/\s+only$/i, "").trim();
   if (model === undefined || model.length === 0 || model.length > 80) return undefined;
   return scopedClaudeHeading(model);
 }
@@ -340,9 +341,14 @@ function extractUsedPercent(lines: readonly string[]): number | null {
 }
 
 function parseResetTime(description: string, now: Date): string | null {
-  const value = description.replace(/^resets?\s*/i, "").trim();
+  const value = withoutUsageAnnotation(description.replace(/^resets?\s*/i, ""));
   const relative = parseRelativeReset(value, now);
   if (relative !== null) return relative.toISOString();
+
+  const zoned = /^(.*?)\s*\(([^()]+)\)$/.exec(value);
+  if (zoned?.[1] !== undefined && zoned[2] !== undefined) {
+    return parseZonedReset(zoned[1], zoned[2], now);
+  }
 
   const explicitYear = /\b\d{4}\b/.test(value);
   const normalized = value.replace(/\bat\b/i, "").replace(/,/g, " ").replace(/\s+/g, " ");
@@ -351,6 +357,43 @@ function parseResetTime(description: string, now: Date): string | null {
   if (Number.isNaN(parsed.getTime())) return null;
   if (!explicitYear && parsed.getTime() <= now.getTime()) parsed.setFullYear(parsed.getFullYear() + 1);
   return parsed.toISOString();
+}
+
+function withoutUsageAnnotation(line: string): string {
+  return (line.split(/\s+·\s+/, 1)[0] ?? "").trim();
+}
+
+function parseZonedReset(value: string, timeZone: string, now: Date): string | null {
+  try {
+    const format = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", timeZoneName: "longOffset", hour: "numeric" });
+    const year = format.formatToParts(now).find((part) => part.type === "year")?.value;
+    const hasYear = /\b\d{4}\b/.test(value);
+    const clock = value.replace(/\bat\s+/i, "").replace(/(\d)\s*(am|pm)$/i, "$1 $2")
+      .replace(/\b(\d{1,2}) (am|pm)$/i, "$1:00 $2");
+    const wall = new Date(`${hasYear ? clock : `${clock} ${year}`} UTC`);
+    if (!Number.isFinite(wall.getTime())) return null;
+    const offset = (at: number): number => {
+      const zone = format.formatToParts(at).find((part) => part.type === "timeZoneName")?.value;
+      if (zone === "GMT") return 0;
+      const match = /^GMT([+-])(\d\d):(\d\d)$/.exec(zone ?? "");
+      return match ? (match[1] === "-" ? -1 : 1) * (Number(match[2]) * 60 + Number(match[3])) * 60_000 : NaN;
+    };
+    const resolveWall = (): number => {
+      const local = wall.getTime();
+      const day = 86_400_000;
+      const candidates = new Set([local - offset(local - day), local - offset(local + day)]);
+      const valid = [...candidates].filter((at) => Number.isFinite(at) && at + offset(at) === local);
+      return valid.length === 1 ? valid[0]! : NaN;
+    };
+    let instant = resolveWall();
+    if (!hasYear && instant <= now.getTime()) {
+      wall.setUTCFullYear(wall.getUTCFullYear() + 1);
+      instant = resolveWall();
+    }
+    return Number.isFinite(instant) ? new Date(instant).toISOString() : null;
+  } catch {
+    return null;
+  }
 }
 
 function parseRelativeReset(value: string, now: Date): Date | null {
